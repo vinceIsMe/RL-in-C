@@ -11,8 +11,9 @@ typedef float f32;
 typedef struct VarType VarType; ;
 typedef struct matrix matrix;
 typedef struct model_state model_state;
+typedef struct Graph Graph;
+typedef b32 VarShapeFunc(Var* a, Var* b, u32* rows, u32* cols);
 
-typedef b32 varShapeFunc(Var* a, Var* b , u32 cols, u32 rows);
 typedef void varFunc(Var* a);
 typedef enum FLAGS FLAGS ;
 struct matrix {
@@ -37,12 +38,12 @@ struct Var{
     matrix* val;
     matrix* grad;
 
-    Var* input[Num_OF_INPUTS];
+    Var* inputs[Num_OF_INPUTS];
 };
 struct VarType{
     const char* name;
     u32 num_inputs;
-    varShapeFunc* shape;
+    VarShapeFunc* shape;
     varFunc* forward;
     varFunc* backward;
 };
@@ -50,6 +51,7 @@ struct model_state{
     u32 num_vars;
     f32 advantage;
 };
+
 matrix* create_matrix(mem_arena* arena, u32 rows, u32 cols) {
     matrix* out = PUSH_STRUCT(arena, matrix);
 
@@ -82,7 +84,69 @@ struct Graph {
     // 指向指標的指標
     u32 size;
 };
-Var *create_node(model_state* model,Var *a ,Var *b){}
+
+Var *create_node(mem_arena* arena,model_state* model, Var*a , Var*b ,VarType* type){
+    if (type == NULL) {
+        return NULL;
+    }
+    u32 flag = VAR_FLAG_NONE;
+    if( a != NULL &&(a->flags & VAR_FLAG_REQUIRES_GRAD)||b != NULL &&(b->flags & VAR_FLAG_REQUIRES_GRAD))
+    {
+            flag = VAR_FLAG_REQUIRES_GRAD;
+    }
+    u32 rows = 0 ;
+    u32 cols = 0 ;
+
+    if(! type->shape(a,b,&cols,&rows)){
+         return NULL;
+       }
+    Var * var = create_var(arena,model,rows,cols,flag);
+    var->type = type;
+
+    var->inputs[0] = a;
+    if(var->type->num_inputs > 1){
+        var->inputs[1] = b;
+    }
+    return var ; 
+}
+
+Graph create_graph(mem_arena* arena, model_state* model, Var* out_var ) {
+    Graph graph ={0};
+
+    b32* Visited = calloc(model->num_vars, sizeof(*Visited));
+    Var** stack = malloc(sizeof(* stack) * model->num_vars);
+    Var** out = malloc(sizeof(* out) * model->num_vars);
+
+    u32 stack_size = 0;
+    u32 out_size = 0;
+    stack[stack_size++] = out_var;
+
+    while(stack_size > 0){
+        Var* cur = stack[--stack_size];
+        //這裡會是第一個現在的數，他會是0是cur
+        if(Visited[cur->index]){
+            //postfix 
+            out[out_size++] = cur;
+            continue;
+        }
+
+        u32 inputs = cur->type != NULL ? cur->type->num_inputs : 0;
+        for(u32 i = 0 ; i <inputs ; i++){
+            Var* input = cur->inputs[i];
+
+            for(u32 j = 0 ; j <inputs ; j++){
+                if(stack[j] == input){
+                    for(u32 k = j ; k < stack_size - 1 ; k++){
+                        stack[k] = stack[k + 1];
+                    }
+                }
+                stack_size--;
+            }
+            stack[stack_size++] = input;
+        }
+    }
+
+}
 Var* var_softmax(mem_arena* arena, model_state* model,Var* input){}
 Var* var_relu(mem_arena* arena, model_state* mdoel,Var* input){}
 Var* var_add(mem_arena* arena, model_state* model,Var* a ,Var* b){}
